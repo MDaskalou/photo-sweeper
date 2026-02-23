@@ -9,33 +9,62 @@ class DuplicateSet {
 
 class DuplicateService {
   static Future<List<DuplicateSet>> findDuplicates() async {
-    final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(type: RequestType.image);
+    final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+      type: RequestType.image,
+      filterOption: FilterOptionGroup(
+        orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+      ),
+    );
+
     if (paths.isEmpty) return [];
 
-    // Hämta de senaste 2000 bilderna för att leta efter dubletter
-    final List<AssetEntity> assets = await paths[0].getAssetListRange(start: 0, end: 2000);
+    // Increase range to 3000 as metadata check is fast
+    final List<AssetEntity> assets = await paths[0].getAssetListRange(start: 0, end: 3000);
 
-    Map<int, List<AssetEntity>> sizeGroups = {};
+    List<DuplicateSet> duplicateSets = [];
+    if (assets.isEmpty) return duplicateSets;
 
-    for (var asset in assets) {
-      // Vi använder storlek som en "proxy" för dubletter (snabbare än att läsa hela filen)
-      // I en riktig app skulle vi även kolla på filnamn eller plats.
-      int size = asset.width * asset.height;
-      if (!sizeGroups.containsKey(size)) sizeGroups[size] = [];
-      sizeGroups[size]!.add(asset);
+    // We use a "greedy" grouping algorithm based on time and resolution
+    List<AssetEntity> currentGroup = [assets[0]];
+
+    for (int i = 1; i < assets.length; i++) {
+      final prev = assets[i - 1];
+      final current = assets[i];
+
+      // Calculate time difference
+      final int timeDiff = prev.createDateTime.difference(current.createDateTime).inSeconds.abs();
+
+      // Check if resolution is identical
+      final bool sameRes = prev.width == current.width && prev.height == current.height;
+
+      // Logic: If taken within 10s and has same resolution, they are likely duplicates/bursts
+      if (timeDiff <= 10 && sameRes) {
+        currentGroup.add(current);
+      } else {
+        // If the previous group had more than 1 item, save it
+        if (currentGroup.length > 1) {
+          duplicateSets.add(DuplicateSet(
+            assets: List.from(currentGroup),
+            dateLabel: _formatDate(currentGroup.first.createDateTime),
+          ));
+        }
+        // Start a new group
+        currentGroup = [current];
+      }
     }
 
-    // Behåll bara grupper som har mer än en bild
-    List<DuplicateSet> duplicateSets = [];
-    sizeGroups.forEach((size, list) {
-      if (list.length > 1) {
-        duplicateSets.add(DuplicateSet(
-          assets: list,
-          dateLabel: "${list.first.createDateTime.day}/${list.first.createDateTime.month}",
-        ));
-      }
-    });
+    // Don't forget the last group
+    if (currentGroup.length > 1) {
+      duplicateSets.add(DuplicateSet(
+        assets: currentGroup,
+        dateLabel: _formatDate(currentGroup.first.createDateTime),
+      ));
+    }
 
     return duplicateSets;
+  }
+
+  static String _formatDate(DateTime date) {
+    return "${date.day}/${date.month}/${date.year}";
   }
 }

@@ -150,23 +150,45 @@ class TrashProvider extends ChangeNotifier {
   Future<bool> emptyTrash() async {
     if (_trashedAssets.isEmpty) return false;
 
-    // Spara storleken på det vi ska radera för statistiken
-    double bytesJustDeleted = _currentTrashBytes.toDouble();
     final List<String> ids = _trashedAssets.map((e) => e.id).toList();
 
     try {
-      // Detta anropar Android/iOS systemdialog för radering
+      // Systemdialogen dyker upp här
       final List<String> deletedIds = await PhotoManager.editor.deleteWithIds(ids);
 
       if (deletedIds.isNotEmpty) {
-        _totalBytesSaved += bytesJustDeleted;
-        _trashedAssets.clear();
-        _currentTrashBytes = 0;
+        // 1. Beräkna exakt hur mycket data som faktiskt togs bort
+        int bytesActuallyDeleted = 0;
 
+        // Vi går igenom de tillgångar som faktiskt bekräftades som raderade
+        for (var id in deletedIds) {
+          try {
+            final asset = _trashedAssets.firstWhere((a) => a.id == id);
+            final file = await asset.file;
+            if (file != null) {
+              bytesActuallyDeleted += file.lengthSync();
+            }
+          } catch (e) {
+            // Om asset inte hittas i listan eller filen redan är borta
+          }
+        }
+
+        // 2. Uppdatera statistik baserat på verklig radering
+        _totalBytesSaved += bytesActuallyDeleted;
+
+        // 3. Viktigt: Ta bara bort de raderade ID:na från vår interna lista
+        // (Om användaren ångrade radering av 2 av 10 bilder, ska de 2 vara kvar i korgen)
+        _trashedAssets.removeWhere((asset) => deletedIds.contains(asset.id));
+
+        // 4. Räkna om nuvarande bytes i korgen
+        _currentTrashBytes = (_currentTrashBytes - bytesActuallyDeleted).clamp(0, double.infinity).toInt();
+
+        // 5. Spara och meddela UI
         _updateStreak();
         await syncTrashedIdsToPrefs();
         await markPhotosHandled();
         await _saveToPrefs();
+
         notifyListeners();
         return true;
       }
@@ -209,19 +231,27 @@ class TrashProvider extends ChangeNotifier {
   }
 
   Future<void> addMultipleToTrash(List<AssetEntity> assets) async {
-    for (var asset in assets) {
-      // Lägg endast till om bilden inte redan finns där
-      if (!_trashedAssets.contains(asset)) {
-        _trashedAssets.add(asset);
+    // 1. Filtrera bort det som redan finns i korgen först (blixtsnabbt)
+    final newAssets = assets.where((a) => !_trashedAssets.contains(a)).toList();
+    if (newAssets.isEmpty) return;
 
-        // Hämta filstorleken för att uppdatera statistiken
-        final file = await asset.file;
+    _trashedAssets.addAll(newAssets);
+
+    // 2. Beräkna storlek asynkront utan att blockera
+    // Vi använder Future.wait för att köra förfrågningarna parallellt istället för en i taget
+    Future.wait(newAssets.map((a) => a.file)).then((files) {
+      for (var file in files) {
         if (file != null) {
           _currentTrashBytes += file.lengthSync();
         }
       }
-    }
-    // Vi skickar bara en notis när HELA listan är färdigprocessad (bättre prestanda)
+      // Uppdatera UI när vi vet den nya storleken
+      notifyListeners();
+    });
+
+    // Uppdatera listan direkt så användaren ser bilderna i korgen,
+    // även innan storleksberäkningen är 100% klar.
+    await syncTrashedIdsToPrefs();
     notifyListeners();
   }
 

@@ -26,7 +26,7 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  // --- STATS VARIABLER ---
+  // --- STATS VARIABLES ---
   int _screenshotCount = 0;
   int _blurryCount = 0;
   int _socialCount = 0;
@@ -34,10 +34,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _largeFilesCount = 0;
   Map<String, int> _storageBreakdown = {};
 
-  // --- NYA TILLGÅNGAR VARIABLER ---
+  // --- NEW ASSETS VARIABLES ---
   int _newAssetsCount = 0;
   List<AssetEntity> _newAssets = [];
-
   bool _isLoadingCounts = true;
 
   @override
@@ -52,33 +51,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final bool hasPending = prefs.getBool('pending_new_photos') ?? false;
 
     if (hasPending) {
-      final int count = prefs.getInt('pending_new_photos_count') ?? 0;
-      print("📬 Pending foton hittade: $count st");
-
-      // Ladda om dashboard för att visa nya foton
+      debugPrint("📬 Pending photos detected. Refreshing dashboard...");
       _loadDashboardData();
     }
   }
 
-  /// Hämtar all data och filtrerar bort bilder som redan ligger i papperskorgen
   Future<void> _loadDashboardData() async {
     if (!mounted) return;
     setState(() => _isLoadingCounts = true);
 
     try {
-      // 1. Hämta alla IDs som redan ligger i appens papperskorg
       final trashProvider = context.read<TrashProvider>();
       final trashedIds = trashProvider.trashedAssets.map((a) => a.id).toList();
 
-      // 2. Kör alla mätningar parallellt
+      // Parallel data fetching for speed
       final results = await Future.wait([
         MediaService.getScreenshotCount(),
         MediaService.getBlurryCount(),
         MediaService.getSocialMediaCount(),
         MediaService.getDuplicateGroups().then((groups) => groups.length),
-        MediaService.getLargeAssets(minMb: 30).then((list) => list.length),
+        MediaService.getLargeFilesCount(),
         MediaService.getStorageBreakdown(),
-        // Här skickar vi med trashedIds så papperskorgen exkluderas från "Nya bilder"
         MediaService.getNewAssetsSinceLastScan(trashedIds),
       ]);
 
@@ -95,8 +88,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _isLoadingCounts = false;
         });
 
-        // Kollar om vi ska skicka en notis via bakgrundstjänsten
-        _checkAndShowNotification();
+        // Trigger background check logic
+        await BackgroundCheckService.checkAndNotify();
       }
     } catch (e) {
       debugPrint("Error loading dashboard: $e");
@@ -104,25 +97,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  /// Använder BackgroundCheckService för att hantera notis-logiken
-  Future<void> _checkAndShowNotification() async {
-    await BackgroundCheckService.checkAndNotify();
-  }
-
-  /// Hjälpmetod för att uppdatera UI efter att användaren kommit tillbaka från Galleriet
   Future<void> _checkIfReviewedAndUpdate() async {
     final trashProvider = context.read<TrashProvider>();
     final trashedIds = trashProvider.trashedAssets.map((a) => a.id).toList();
 
     final newAssetsCheck = await MediaService.getNewAssetsSinceLastScan(trashedIds);
 
-    // Om alla bilder har rensats (antingen raderats eller lagts i papperskorgen)
     if (newAssetsCheck.isEmpty) {
       await MediaService.markAllAsScanned();
       await trashProvider.markPhotosHandled();
-      debugPrint("✅ Alla nya bilder hanterade.");
+      debugPrint("✅ All new assets handled.");
     }
-
     _loadDashboardData();
   }
 
@@ -145,7 +130,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _buildHeader(trash),
                 const SizedBox(height: 24),
 
-                // NYA BILDER VARNING (Visas endast om det finns nya bilder utanför papperskorgen)
                 if (_newAssetsCount > 0 && !_isLoadingCounts) ...[
                   _buildNewAssetsAlert(),
                   const SizedBox(height: 24),
@@ -155,20 +139,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 20),
                 Row(
                   children: [
-                    _buildSmallStatCard("Granskade", "${trash.totalReviewed}", Icons.fact_check, Colors.blueAccent),
+                    _buildSmallStatCard("Reviewed", "${trash.totalReviewed}", Icons.fact_check, Colors.blueAccent),
                     const SizedBox(width: 12),
-                    _buildSmallStatCard("Streak", "${trash.currentStreak} dagar", Icons.local_fire_department, Colors.orangeAccent),
+                    _buildSmallStatCard("Streak", "${trash.currentStreak} days", Icons.local_fire_department, Colors.orangeAccent),
                   ],
                 ),
                 const SizedBox(height: 24),
                 _buildTrashActionTile(trash),
 
-                if (!_isLoadingCounts) ...[
-                  const SizedBox(height: 32),
-                  const Text('Lagringsanalys', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 16),
-                  _buildStorageAnalysis(_storageBreakdown, trash),
-                ],
+                const SizedBox(height: 32),
+                const Text('Storage Analysis', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 16),
+                _buildStorageAnalysis(_storageBreakdown, trash),
 
                 const SizedBox(height: 32),
                 const Text('Smart Cleanup', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
@@ -193,12 +175,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            AppTheme.primary.withOpacity(0.2),
-            AppTheme.primary.withOpacity(0.05),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+          colors: [AppTheme.primary.withOpacity(0.2), AppTheme.primary.withOpacity(0.05)],
+          begin: Alignment.topLeft, end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppTheme.primary.withOpacity(0.4), width: 2),
@@ -207,28 +185,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppTheme.primary.withOpacity(0.2),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.auto_awesome, color: AppTheme.primary, size: 28),
+              const CircleAvatar(
+                backgroundColor: AppTheme.primary,
+                child: Icon(Icons.auto_awesome, color: Colors.white, size: 20),
               ),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      "Nya foton upptäckta!",
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      "$_newAssetsCount nya foton väntar på genomgång",
-                      style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
-                    ),
+                    const Text("New Photos Found!", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                    Text("$_newAssetsCount new items are ready for review", style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
                   ],
                 ),
               ),
@@ -238,53 +205,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Row(
             children: [
               Expanded(
-                child: ElevatedButton.icon(
+                child: ElevatedButton(
                   onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => GalleryScreen(
-                          mediaType: 'photo',
-                          initialAssets: _newAssets,
-                          customTitle: "Nya foton ($_newAssetsCount)",
-                        ),
-                      ),
-                    ).then((_) => _checkIfReviewedAndUpdate());
+                    Navigator.push(context, MaterialPageRoute(builder: (context) => GalleryScreen(
+                      mediaType: 'photo',
+                      initialAssets: _newAssets,
+                      customTitle: "New Photos",
+                    ))).then((_) => _checkIfReviewedAndUpdate());
                   },
-                  icon: const Icon(Icons.photo_library, size: 20),
-                  label: const Text("Granska nu"),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
+                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                  child: const Text("Review Now", style: TextStyle(color: Colors.white)),
                 ),
               ),
               const SizedBox(width: 12),
-              OutlinedButton(
+              IconButton(
                 onPressed: () async {
                   await MediaService.markAllAsScanned();
                   _loadDashboardData();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text("✅ Markerade som sedda")),
-                    );
-                  }
                 },
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: AppTheme.primary),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                child: const Icon(Icons.check_circle_outline, color: AppTheme.primary),
-              ),
+                icon: const Icon(Icons.check_circle_outline, color: AppTheme.primary),
+              )
             ],
           ),
         ],
       ),
     );
   }
-
-  // --- UI KOMPONENTER (Stats, Tiles, etc.) ---
 
   Widget _buildHeader(TrashProvider trash) {
     return Row(
@@ -297,16 +243,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             Text('Dashboard', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
           ],
         ),
-        Row(
-          children: [
-            if (trash.currentStreak > 0)
-              _buildStreakBadge(trash),
-            const SizedBox(width: 8),
-            IconButton(
-              icon: const Icon(Icons.settings_outlined, color: Colors.white70),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const SettingsScreen())),
-            ),
-          ],
+        IconButton(
+          icon: const Icon(Icons.settings_outlined, color: Colors.white70),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const SettingsScreen())),
         ),
       ],
     );
@@ -319,22 +258,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       decoration: BoxDecoration(
         gradient: AppTheme.primaryGradient,
         borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(color: AppTheme.primary.withOpacity(0.3), blurRadius: 20, offset: const Offset(0, 10)),
-        ],
+        boxShadow: [BoxShadow(color: AppTheme.primary.withOpacity(0.3), blurRadius: 20, offset: const Offset(0, 10))],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Totalt Rensat', style: TextStyle(color: Colors.white70, fontSize: 14)),
+          const Text('Total Cleaned', style: TextStyle(color: Colors.white70, fontSize: 14)),
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(
-                trash.totalCleanedGB.toStringAsFixed(2),
-                style: const TextStyle(color: Colors.white, fontSize: 48, fontWeight: FontWeight.w800),
-              ),
+              Text(trash.totalCleanedGB.toStringAsFixed(2), style: const TextStyle(color: Colors.white, fontSize: 48, fontWeight: FontWeight.w800)),
               const SizedBox(width: 8),
               const Text('GB', style: TextStyle(color: Colors.white, fontSize: 20)),
             ],
@@ -342,21 +276,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(12),
-            ),
+            decoration: BoxDecoration(color: Colors.white.withOpacity(0.15), borderRadius: BorderRadius.circular(12)),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                    trash.count > 0 ? Icons.auto_delete : Icons.check_circle,
-                    color: trash.count > 0 ? Colors.orangeAccent : Colors.greenAccent,
-                    size: 16
-                ),
+                Icon(trash.count > 0 ? Icons.auto_delete : Icons.check_circle, color: trash.count > 0 ? Colors.orangeAccent : Colors.greenAccent, size: 16),
                 const SizedBox(width: 8),
                 Text(
-                  trash.count > 0 ? 'Potential: ${trash.totalSize} i papperskorgen' : 'Allt rent och snyggt!',
+                  trash.count > 0 ? 'Trash Bin: ${trash.totalSize}' : 'Device is all clean!',
                   style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -407,12 +334,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           children: [
             Icon(Icons.delete_sweep, color: trash.count > 0 ? Colors.redAccent : Colors.white24),
             const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                trash.count > 0 ? 'Töm papperskorgen (${trash.count})' : 'Papperskorgen är tom',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-              ),
-            ),
+            Expanded(child: Text(trash.count > 0 ? 'Empty Trash Bin (${trash.count})' : 'Trash Bin is empty', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
             const Icon(Icons.chevron_right, color: AppTheme.textSecondary),
           ],
         ),
@@ -425,21 +347,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
       children: [
         Row(
           children: [
-            _buildSmartTile(Icons.screenshot, 'Screenshots', '$_screenshotCount bilder', Colors.orangeAccent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const ScreenshotListScreen()))),
+            _buildSmartTile(Icons.screenshot, 'Screenshots', '$_screenshotCount items', Colors.orangeAccent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const ScreenshotListScreen()))),
             const SizedBox(width: 12),
-            _buildSmartTile(Icons.copy_all, 'Duplicates', '$_duplicateCount grupper', Colors.redAccent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const DuplicateListScreen()))),
+            _buildSmartTile(Icons.copy_all, 'Duplicates', '$_duplicateCount groups', Colors.redAccent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const DuplicateListScreen()))),
           ],
         ),
         const SizedBox(height: 12),
         Row(
           children: [
-            _buildSmartTile(Icons.share, 'Social Media', '$_socialCount filer', Colors.blueAccent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const SocialMediaListScreen()))),
+            _buildSmartTile(Icons.share, 'Social Media', '$_socialCount files', Colors.blueAccent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const SocialMediaListScreen()))),
             const SizedBox(width: 12),
-            _buildSmartTile(Icons.blur_circular, 'Blurry', '$_blurryCount bilder', Colors.purpleAccent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const BlurryListScreen()))),
+            _buildSmartTile(Icons.blur_circular, 'Blurry', '$_blurryCount images', Colors.purpleAccent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const BlurryListScreen()))),
           ],
         ),
         const SizedBox(height: 12),
-        _buildSmartTile(Icons.fitness_center, 'Tungviktare', '$_largeFilesCount stora filer (>30MB)', Colors.greenAccent, isFullWidth: true, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const LargeFilesScreen()))),
+        _buildSmartTile(Icons.fitness_center, 'Large Files', '$_largeFilesCount files (>30MB)', Colors.greenAccent, isFullWidth: true, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const LargeFilesScreen()))),
       ],
     );
   }
@@ -448,13 +370,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Widget content = GestureDetector(
       onTap: onTap,
       child: Container(
-        width: isFullWidth ? double.infinity : null,
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white.withOpacity(0.05)),
-        ),
+        decoration: BoxDecoration(color: AppTheme.surface, borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.white.withOpacity(0.05))),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -474,7 +391,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text('Timeline', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
-        Text('Organiserat per månad', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+        Text('Organized by month', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
       ],
     );
   }
@@ -495,11 +412,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => CategorySelectionScreen(mediaType: type))),
         child: Container(
           padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: color.withOpacity(0.1)),
-          ),
+          decoration: BoxDecoration(color: AppTheme.surface, borderRadius: BorderRadius.circular(24), border: Border.all(color: color.withOpacity(0.1))),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -516,56 +429,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // lib/dashboard_screen.dart
-
-  Widget _buildStreakBadge(TrashProvider trash) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.orange.withOpacity(0.2),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.orangeAccent.withOpacity(0.5)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.local_fire_department, color: Colors.orangeAccent, size: 18),
-          const SizedBox(width: 4),
-          Text('${trash.currentStreak}', style: const TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold)),
-        ],
-      ),
-    );
-  }
-
   Widget _buildStorageAnalysis(Map<String, int> breakdown, TrashProvider trash) {
     int totalBytes = breakdown.values.fold(0, (sum, item) => sum + item);
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(24),
-      ),
+      decoration: BoxDecoration(color: AppTheme.surface, borderRadius: BorderRadius.circular(24)),
       child: Row(
         children: [
           Stack(
             alignment: Alignment.center,
             children: [
-              SizedBox(
-                width: 90, height: 90,
-                child: CircularProgressIndicator(
-                  value: 1.0,
-                  strokeWidth: 8,
-                  backgroundColor: Colors.white10,
-                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white.withOpacity(0.05)),
-                ),
-              ),
-              SizedBox(
-                width: 90, height: 90,
-                child: CircularProgressIndicator(
-                  value: totalBytes > 0 ? (breakdown['Large Files'] ?? 0) / totalBytes : 0,
-                  strokeWidth: 8,
-                  valueColor: const AlwaysStoppedAnimation<Color>(Colors.greenAccent),
-                ),
-              ),
+              const SizedBox(width: 90, height: 90, child: CircularProgressIndicator(value: 1.0, strokeWidth: 8, color: Colors.white10)),
+              SizedBox(width: 90, height: 90, child: CircularProgressIndicator(value: totalBytes > 0 ? (breakdown['Large Files'] ?? 0) / totalBytes : 0, strokeWidth: 8, color: Colors.greenAccent)),
               const Icon(Icons.pie_chart_outline, color: Colors.white24, size: 28),
             ],
           ),
@@ -575,12 +450,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _chartLegend("Screenshots", Colors.orangeAccent, trash.formatBytes((breakdown['Screenshots'] ?? 0).toDouble(), 0)),
-                const SizedBox(height: 4),
                 _chartLegend("Social Media", Colors.blueAccent, trash.formatBytes((breakdown['Social Media'] ?? 0).toDouble(), 0)),
-                const SizedBox(height: 4),
-                _chartLegend("Tungviktare", Colors.greenAccent, trash.formatBytes((breakdown['Large Files'] ?? 0).toDouble(), 0)),
-                const SizedBox(height: 4),
-                _chartLegend("Suddiga", Colors.purpleAccent, trash.formatBytes((breakdown['Blurry'] ?? 0).toDouble(), 0)),
+                _chartLegend("Large Files", Colors.greenAccent, trash.formatBytes((breakdown['Large Files'] ?? 0).toDouble(), 0)),
+                _chartLegend("Blurry", Colors.purpleAccent, trash.formatBytes((breakdown['Blurry'] ?? 0).toDouble(), 0)),
               ],
             ),
           )
@@ -590,18 +462,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _chartLegend(String label, Color color, String size) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Row(
-          children: [
-            Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-            const SizedBox(width: 8),
-            Text(label, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-          ],
-        ),
-        Text(size, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-      ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(children: [Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)), const SizedBox(width: 8), Text(label, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12))]),
+          Text(size, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+        ],
+      ),
     );
   }
 }

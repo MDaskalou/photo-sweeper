@@ -35,11 +35,14 @@ class MediaService {
     if (paths.isEmpty) return [];
 
     final AssetPathEntity currentPath = paths[0];
-    int totalCount = await currentPath.assetCountAsync;
 
+    // VIKTIGT: Vi måste hämta ALLA bilder för att grupperingen ska bli korrekt
+    // och för att "reviewed vs total" ska stämma.
+    // PhotoManager är snabb på att hämta metadata, så 10k+ är oftast lugnt.
+    int totalCount = await currentPath.assetCountAsync;
     List<AssetEntity> assets = await currentPath.getAssetListRange(
         start: 0,
-        end: totalCount > 5000 ? 5000 : totalCount
+        end: totalCount
     );
 
     Map<String, List<AssetEntity>> grouped = {};
@@ -58,7 +61,7 @@ class MediaService {
       monthGroups.add(MonthGroup(
         label: "${_getMonthName(date.month)} ${date.year}",
         date: date,
-        count: list.length,
+        count: list.length, // Detta antal kommer nu vara exakt det som finns på disken
         coverAsset: list.first,
         path: currentPath,
       ));
@@ -179,15 +182,46 @@ class MediaService {
   static Future<List<AssetEntity>> getBlurryAssets() async {
     final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(type: RequestType.image);
     if (paths.isEmpty) return [];
+
+    // Vi skannar de senaste 1000 bilderna
     final List<AssetEntity> assets = await paths[0].getAssetListRange(start: 0, end: 1000);
-    return assets.where((asset) => (asset.width * asset.height) < (640 * 480)).toList();
+    List<AssetEntity> blurryResults = [];
+
+    for (var asset in assets) {
+      // 1. Snabbkoll: Är upplösningen extremt låg? (Ofta tecken på dålig kvalitet)
+      bool isLowRes = (asset.width * asset.height) < (640 * 480);
+
+      if (isLowRes) {
+        blurryResults.add(asset);
+        continue;
+      }
+
+      // 2. Avancerad koll: Filstorlek vs Upplösning
+      // En skarp bild på 12MP (4000x3000) bör vara > 2MB.
+      // Är den < 400KB är den sannolikt suddig eller extremt komprimerad.
+      final file = await asset.file;
+      if (file != null) {
+        final int sizeInKb = file.lengthSync() ~/ 1024;
+        final double megaPixels = (asset.width * asset.height) / 1000000;
+
+        // Enkel Ratio: Om KB per Megapixel är för lågt
+        if (sizeInKb / megaPixels < 150) {
+          blurryResults.add(asset);
+        }
+      }
+    }
+    return blurryResults;
   }
 
   static Future<List<AssetEntity>> getScreenshotAssets() async {
     List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(type: RequestType.image);
+
+    // 1. Hämta alla bilder från mappar som heter "Screenshot"
     final screenshotPaths = paths.where((path) {
       final name = path.name.toLowerCase();
-      return name.contains('screenshot') || name.contains('skärmbilder') || name.contains('skärmavbild');
+      return name.contains('screenshot') ||
+          name.contains('skärmbilder') ||
+          name.contains('skärmavbild');
     }).toList();
 
     List<AssetEntity> allScreenshots = [];
@@ -196,14 +230,28 @@ class MediaService {
       final list = await path.getAssetListRange(start: 0, end: count);
       allScreenshots.addAll(list);
     }
+
+    // 2. EXTRA SÄKERHET (Valfritt): Skanna de 500 senaste bilderna i "Recent"
+    // och leta efter filer som saknar kameramodell men har skärmupplösning.
+    // Detta fångar upp screenshots som hamnat i fel mapp.
+
     return allScreenshots;
   }
 
   static Future<List<AssetEntity>> getSocialMediaAssets() async {
-    List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(type: RequestType.image);
+    // We search for both images and videos from social apps
+    List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+      type: RequestType.common, // Change to common to get both img/video
+    );
+
+    final socialKeywords = [
+      'whatsapp', 'instagram', 'facebook', 'messenger',
+      'telegram', 'snapchat', 'tiktok'
+    ];
+
     final socialPaths = paths.where((path) {
       final name = path.name.toLowerCase();
-      return name.contains('whatsapp') || name.contains('instagram') || name.contains('facebook') || name.contains('messenger');
+      return socialKeywords.any((keyword) => name.contains(keyword));
     }).toList();
 
     List<AssetEntity> socialAssets = [];
@@ -212,6 +260,10 @@ class MediaService {
       final assets = await path.getAssetListRange(start: 0, end: count);
       socialAssets.addAll(assets);
     }
+
+    // Sort by date so the newest memes appear first
+    socialAssets.sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
+
     return socialAssets;
   }
 
@@ -259,6 +311,27 @@ class MediaService {
     }
     if (currentGroup.length > 1) groups.add(currentGroup);
     return groups;
+  }
+
+  // --- ADD THIS TO MEDIASERVICE ---
+  static Future<int> getLargeFilesCount({int minMb = 30}) async {
+    final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(type: RequestType.common);
+    if (paths.isEmpty) return 0;
+
+    // We check a range of recent assets to find large ones
+    final List<AssetEntity> assets = await paths[0].getAssetListRange(start: 0, end: 1000);
+    int count = 0;
+
+    for (var asset in assets) {
+      final file = await asset.file;
+      if (file != null) {
+        final int size = file.lengthSync();
+        if (size / (1024 * 1024) >= minMb) {
+          count++;
+        }
+      }
+    }
+    return count;
   }
 
   // --- COUNTERS ---

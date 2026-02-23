@@ -19,7 +19,7 @@ class MonthGridScreen extends StatefulWidget {
 
 class _MonthGridScreenState extends State<MonthGridScreen> {
   List<AssetEntity> _assets = [];
-  final Set<AssetEntity> _selected = {}; // Håller koll på markerade bilder
+  final Set<AssetEntity> _selected = {};
   bool _isLoading = true;
 
   @override
@@ -29,12 +29,11 @@ class _MonthGridScreenState extends State<MonthGridScreen> {
   }
 
   Future<void> _loadAssets() async {
-    // Hämta en betydligt större range (t.ex. 3000 bilder) för att vara säker på
-    // att vi hittar bilderna för just denna månad i "Recent"-albumet.
+    // Increased range slightly for better accuracy in large libraries
     final int totalInPath = await widget.month.path.assetCountAsync;
     final assets = await widget.month.path.getAssetListRange(
       start: 0,
-      end: totalInPath > 3000 ? 3000 : totalInPath,
+      end: totalInPath > 4000 ? 4000 : totalInPath,
     );
 
     final filtered = assets.where((a) =>
@@ -49,16 +48,46 @@ class _MonthGridScreenState extends State<MonthGridScreen> {
     }
   }
 
-  void _bulkDelete() {
+  void _bulkTrash() {
     if (_selected.isEmpty) return;
-    context.read<TrashProvider>().addMultipleToTrash(_selected.toList());
-    setState(() {
-      _assets.removeWhere((a) => _selected.contains(a));
-      _selected.clear();
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Bilderna flyttade till papperskorgen!"))
+
+    // Using a dialog for safety as we've done in other screens
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text("Move to Trash?", style: TextStyle(color: Colors.white)),
+        content: Text("Move ${_selected.length} items to the trash bin?"),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("CANCEL", style: TextStyle(color: AppTheme.textSecondary)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () {
+              context.read<TrashProvider>().addMultipleToTrash(_selected.toList());
+              setState(() {
+                _assets.removeWhere((a) => _selected.contains(a));
+                _selected.clear();
+              });
+              Navigator.pop(context);
+            },
+            child: const Text("MOVE", style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
     );
+  }
+
+  void _toggleSelectAll() {
+    setState(() {
+      if (_selected.length == _assets.length) {
+        _selected.clear();
+      } else {
+        _selected.addAll(_assets);
+      }
+    });
   }
 
   @override
@@ -66,63 +95,118 @@ class _MonthGridScreenState extends State<MonthGridScreen> {
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
-        title: Text(widget.month.label),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.month.label, style: const TextStyle(fontSize: 18)),
+            Text("${_assets.length} items", style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          ],
+        ),
         actions: [
+          if (_assets.isNotEmpty)
+            IconButton(
+              icon: Icon(_selected.length == _assets.length ? Icons.deselect : Icons.select_all),
+              onPressed: _toggleSelectAll,
+              tooltip: "Select All",
+            ),
           if (_selected.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.delete, color: Colors.redAccent),
-              onPressed: _bulkDelete,
+              icon: const Icon(Icons.delete_sweep, color: Colors.redAccent),
+              onPressed: _bulkTrash,
+              tooltip: "Move selected to trash",
             ),
         ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : GridView.builder(
-        padding: const EdgeInsets.all(8),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3, crossAxisSpacing: 4, mainAxisSpacing: 4,
-        ),
-        itemCount: _assets.length,
-        itemBuilder: (context, index) {
-          final asset = _assets[index];
-          final isSelected = _selected.contains(asset);
-          return GestureDetector(
-            onTap: () {
-              setState(() {
-                if (isSelected) _selected.remove(asset);
-                else _selected.add(asset);
-              });
-            },
+          : _assets.isEmpty
+          ? _buildEmptyState()
+          : _buildGrid(),
+      floatingActionButton: _selected.isEmpty ? FloatingActionButton.extended(
+        backgroundColor: AppTheme.primary,
+        onPressed: () {
+          Navigator.push(context, MaterialPageRoute(builder: (context) => GalleryScreen(
+            mediaType: widget.mediaType,
+            initialAssets: _assets,
+            customTitle: "Review ${widget.month.label}",
+          )));
+        },
+        label: const Text("Start Swipe Mode", style: TextStyle(fontWeight: FontWeight.bold)),
+        icon: const Icon(Icons.swipe),
+      ) : null,
+    );
+  }
+
+  Widget _buildGrid() {
+    return GridView.builder(
+      padding: const EdgeInsets.all(4),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 4,
+        mainAxisSpacing: 4,
+      ),
+      itemCount: _assets.length,
+      itemBuilder: (context, index) {
+        final asset = _assets[index];
+        final isSelected = _selected.contains(asset);
+
+        return GestureDetector(
+          onTap: () {
+            setState(() {
+              if (isSelected) _selected.remove(asset);
+              else _selected.add(asset);
+            });
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            decoration: BoxDecoration(
+              border: isSelected ? Border.all(color: AppTheme.primary, width: 3) : null,
+            ),
             child: Stack(
               children: [
                 Positioned.fill(
                   child: FutureBuilder<Uint8List?>(
-                    future: asset.thumbnailDataWithSize(const ThumbnailSize(200, 200)),
+                    future: asset.thumbnailDataWithSize(const ThumbnailSize(300, 300)),
                     builder: (context, snap) => snap.hasData
                         ? Image.memory(snap.data!, fit: BoxFit.cover)
                         : Container(color: Colors.white10),
                   ),
                 ),
+
+                // Dark overlay when selected
                 if (isSelected)
-                  Container(color: Colors.redAccent.withOpacity(0.4)),
+                  Container(color: AppTheme.primary.withOpacity(0.3)),
+
+                // Selection Checkmark
                 if (isSelected)
-                  const Center(child: Icon(Icons.check_circle, color: Colors.white)),
+                  const Positioned(
+                    top: 8, right: 8,
+                    child: Icon(Icons.check_circle, color: Colors.white, size: 24),
+                  ),
+
+                // Video Indicator
+                if (asset.type == AssetType.video)
+                  const Positioned(
+                    bottom: 8, left: 8,
+                    child: Icon(Icons.play_circle_fill, color: Colors.white70, size: 20),
+                  ),
               ],
             ),
-          );
-        },
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppTheme.primary,
-        onPressed: () {
-          Navigator.push(context, MaterialPageRoute(builder: (context) => GalleryScreen(
-            mediaType: widget.mediaType,
-            initialAssets: _assets, // Skicka de kvarvarande bilderna till swipern
-            customTitle: "Svep ${widget.month.label}",
-          )));
-        },
-        label: const Text("Starta Swipe Mode"),
-        icon: const Icon(Icons.swipe),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.photo_library_outlined, size: 64, color: Colors.white.withOpacity(0.2)),
+          const SizedBox(height: 16),
+          const Text("No items found for this month", style: TextStyle(color: AppTheme.textSecondary)),
+        ],
       ),
     );
   }

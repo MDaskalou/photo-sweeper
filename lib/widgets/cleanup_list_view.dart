@@ -13,6 +13,7 @@ class CleanupListView extends StatelessWidget {
   final bool isLoading;
   final IconData headerIcon;
   final Color iconColor;
+  final String emptyMessage; // Added to fix the previous error
 
   const CleanupListView({
     super.key,
@@ -21,11 +22,11 @@ class CleanupListView extends StatelessWidget {
     required this.isLoading,
     required this.headerIcon,
     required this.iconColor,
+    this.emptyMessage = "All clean! No files found here.", // Default value
   });
 
   @override
   Widget build(BuildContext context) {
-    // Vi lyssnar på TrashProvider för att se vilka bilder som är markerade
     final trash = context.watch<TrashProvider>();
 
     return Scaffold(
@@ -35,13 +36,15 @@ class CleanupListView extends StatelessWidget {
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
-          // 2. KNAPP: RADERA ALLA FOTON
+          // MULTI-DELETE ALL BUTTON
           if (!isLoading && assets.isNotEmpty)
             TextButton.icon(
               onPressed: () => _showDeleteAllDialog(context, trash),
               icon: const Icon(Icons.delete_sweep, color: Colors.redAccent),
-              label: const Text("Radera alla",
-                  style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+              label: const Text(
+                "Trash All",
+                style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+              ),
             ),
           const SizedBox(width: 8),
         ],
@@ -54,74 +57,97 @@ class CleanupListView extends StatelessWidget {
           Expanded(
             child: assets.isEmpty
                 ? _buildEmptyState()
-                : GridView.builder(
-              padding: const EdgeInsets.all(16),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                crossAxisSpacing: 8,
-                mainAxisSpacing: 8,
-              ),
-              itemCount: assets.length,
-              itemBuilder: (context, index) {
-                final asset = assets[index];
-                final isSelected = trash.trashItems.contains(asset);
-
-                // 1. KUNNA RADERA FLERA (Multi-select)
-                return GestureDetector(
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    if (isSelected) {
-                      trash.removeFromTrash(asset);
-                    } else {
-                      trash.addToTrash(asset);
-                    }
-                  },
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: AssetThumbnail(asset: asset),
-                      ),
-                      // Visar röd overlay om bilden är vald
-                      if (isSelected)
-                        Container(
-                          decoration: BoxDecoration(
-                            color: Colors.redAccent.withOpacity(0.4),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: Colors.redAccent, width: 2),
-                          ),
-                          child: const Icon(Icons.delete, color: Colors.white),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                : _buildAssetGrid(trash),
           ),
-          // 3. SWIPE-FUNKTIONEN (Knapp längst ner)
-          _buildSwipeAction(context),
+          // BOTTOM ACTION BAR
+          if (assets.isNotEmpty) _buildBottomActions(context),
         ],
       ),
+    );
+  }
+
+  Widget _buildAssetGrid(TrashProvider trash) {
+    return GridView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+      ),
+      itemCount: assets.length,
+      itemBuilder: (context, index) {
+        final asset = assets[index];
+        final isSelected = trash.trashItems.contains(asset);
+
+        return GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            if (isSelected) {
+              trash.removeFromTrash(asset);
+            } else {
+              trash.addToTrash(asset);
+            }
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isSelected ? Colors.redAccent : Colors.transparent,
+                width: 3,
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  AssetThumbnail(asset: asset),
+                  if (isSelected)
+                    Container(
+                      color: Colors.redAccent.withOpacity(0.4),
+                      child: const Icon(Icons.check_circle, color: Colors.white, size: 30),
+                    ),
+                  // Video Indicator
+                  if (asset.type == AssetType.video)
+                    const Positioned(
+                      bottom: 4,
+                      left: 4,
+                      child: Icon(Icons.play_circle_fill, color: Colors.white70, size: 18),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
   void _showDeleteAllDialog(BuildContext context, TrashProvider trash) {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         backgroundColor: AppTheme.surface,
-        title: const Text("Radera alla?", style: TextStyle(color: Colors.white)),
-        content: Text("Vill du lägga alla ${assets.length} filer i papperskorgen?"),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text("Trash everything?", style: TextStyle(color: Colors.white)),
+        content: Text("Move all ${assets.length} items to the trash bin?"),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text("Avbryt")),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text("CANCEL", style: TextStyle(color: AppTheme.textSecondary)),
+          ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
             onPressed: () {
               trash.addMultipleToTrash(assets);
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
+              HapticFeedback.heavyImpact();
             },
-            child: const Text("Ja, radera alla", style: TextStyle(color: Colors.white)),
+            child: const Text("YES, TRASH ALL", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -133,65 +159,84 @@ class CleanupListView extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       child: Row(
         children: [
-          Icon(headerIcon, color: iconColor, size: 40),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: iconColor.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(headerIcon, color: iconColor, size: 32),
+          ),
           const SizedBox(width: 16),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text("${assets.length} objekt hittades",
-                  style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-              const Text("Tryck på bilderna för att välja flera",
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-            ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text("${assets.length} items found",
+                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                const Text("Tap to select multiple or use swipe mode",
+                    style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSwipeAction(BuildContext context) {
-    if (assets.isEmpty) return const SizedBox();
+  Widget _buildBottomActions(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 10)],
       ),
-      child: SizedBox(
-        width: double.infinity,
-        child: ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppTheme.primary,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          ),
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => GalleryScreen(
-                  mediaType: 'photo',
-                  initialAssets: assets,
-                  customTitle: "Rensa $title",
-                ),
+      child: Row(
+        children: [
+          Expanded(
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
-            );
-          },
-          child: const Text("Börja rensa (Swipe)",
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.white)),
-        ),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => GalleryScreen(
+                      mediaType: 'photo',
+                      initialAssets: assets,
+                      customTitle: "Clean $title",
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.swipe, color: Colors.white),
+              label: const Text("START SWIPE MODE",
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.white)),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildEmptyState() {
-    return const Center(
-      child: Text("Helt rent! Inga filer hittades.", style: TextStyle(color: Colors.white60)),
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(headerIcon, size: 80, color: iconColor.withOpacity(0.05)),
+          const SizedBox(height: 16),
+          Text(emptyMessage, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 16)),
+        ],
+      ),
     );
   }
 }
 
-// Miniatyr-hjälpare
 class AssetThumbnail extends StatelessWidget {
   final AssetEntity asset;
   const AssetThumbnail({super.key, required this.asset});
@@ -199,10 +244,10 @@ class AssetThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<Uint8List?>(
-      future: asset.thumbnailDataWithSize(const ThumbnailSize(200, 200)),
+      future: asset.thumbnailDataWithSize(const ThumbnailSize(250, 250)),
       builder: (context, snapshot) {
         if (snapshot.hasData) return Image.memory(snapshot.data!, fit: BoxFit.cover);
-        return Container(color: Colors.white10);
+        return Container(color: Colors.white.withOpacity(0.05));
       },
     );
   }

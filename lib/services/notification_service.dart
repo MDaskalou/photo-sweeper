@@ -9,7 +9,6 @@ class NotificationService {
   static final StreamController<String> notificationClickStream =
   StreamController<String>.broadcast();
 
-
   static Future<void> init() async {
     const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
 
@@ -24,48 +23,52 @@ class NotificationService {
       iOS: iosSettings,
     );
 
+    // FIX: Här använder vi det exakta parameternamnet 'settings'
     await _notifications.initialize(
-      settings: initSettings,
-      onDidReceiveNotificationResponse: (response) {
-        print('✅ Notis klickad: ${response.payload}');
-        // Här triggar vi navigering
-        if (response.payload == 'new_photos') {
-          notificationClickStream.add('new_photos');
+      settings: initSettings, // Ändrat från initSettings till settings: initSettings
+      onDidReceiveNotificationResponse: (NotificationResponse response) {
+        final String? payload = response.payload;
+        if (payload != null) {
+          notificationClickStream.add(payload);
         }
       },
     );
 
     if (Platform.isAndroid) {
-      const channel = AndroidNotificationChannel(
-        'smart_cleanup_channel',
-        'Smart Cleanup',
-        description: 'Notiser för att påminna om rensning av nya bilder',
-        importance: Importance.max,
-        playSound: true,
-        enableVibration: true,
-      );
+      _createNotificationChannel();
+    }
+  }
 
-      final androidImpl = _notifications
-          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+  static Future<void> _createNotificationChannel() async {
+    const channel = AndroidNotificationChannel(
+      'smart_cleanup_channel',
+      'Smart Cleanup',
+      description: 'Notifications for cleaning up new photos and large files',
+      importance: Importance.max,
+      playSound: true,
+      enableVibration: true,
+    );
 
-      if (androidImpl != null) {
-        await androidImpl.createNotificationChannel(channel);
-      }
+    final androidImpl = _notifications
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+
+    if (androidImpl != null) {
+      await androidImpl.createNotificationChannel(channel);
     }
   }
 
   static Future<void> showNotification({
     required String title,
     required String body,
+    String payload = 'new_photos',
   }) async {
     try {
       const androidDetails = AndroidNotificationDetails(
         'smart_cleanup_channel',
         'Smart Cleanup',
-        channelDescription: 'Notiser för att påminna om rensning av nya bilder',
+        channelDescription: 'Notifications for cleaning up new photos and large files',
         importance: Importance.max,
         priority: Priority.high,
-        ticker: 'ticker',
       );
 
       const iosDetails = DarwinNotificationDetails(
@@ -79,17 +82,18 @@ class NotificationService {
         iOS: iosDetails,
       );
 
+      // FIX: Använd namngivna parametrar här för att lösa 'Too many positional arguments'
       await _notifications.show(
         id: 0,
         title: title,
         body: body,
         notificationDetails: notificationDetails,
-        payload: 'new_photos', // Ändrat från 'cleanup_payload'
+        payload: payload,
       );
 
-      print('✅ Notis skickad: $title - $body');
+      print('✅ Notification sent: $title');
     } catch (e) {
-      print('❌ Notis-fel: $e');
+      print('❌ Notification Error: $e');
     }
   }
 
@@ -97,27 +101,13 @@ class NotificationService {
     if (Platform.isIOS) {
       final iosImpl = _notifications
           .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
-
-      if (iosImpl != null) {
-        final granted = await iosImpl.requestPermissions(
-          alert: true,
-          badge: true,
-          sound: true,
-        );
-        return granted ?? false;
-      }
-      return false;
+      return await iosImpl?.requestPermissions(alert: true, badge: true, sound: true) ?? false;
     }
 
     if (Platform.isAndroid) {
       final androidImpl = _notifications
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-
-      if (androidImpl != null) {
-        final granted = await androidImpl.requestNotificationsPermission();
-        return granted ?? false;
-      }
-      return false;
+      return await androidImpl?.requestNotificationsPermission() ?? false;
     }
 
     return false;

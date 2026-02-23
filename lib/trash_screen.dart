@@ -6,40 +6,70 @@ import 'theme.dart';
 import 'dart:typed_data';
 import 'package:photo_manager/photo_manager.dart';
 
-class TrashScreen extends StatelessWidget {
+class TrashScreen extends StatefulWidget {
   const TrashScreen({super.key});
+
+  @override
+  State<TrashScreen> createState() => _TrashScreenState();
+}
+
+class _TrashScreenState extends State<TrashScreen> {
+  bool _isDeleting = false; // Tracks the deletion process
 
   @override
   Widget build(BuildContext context) {
     final trash = context.watch<TrashProvider>();
 
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      appBar: AppBar(
-        title: const Text("Papperskorg"),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        actions: [
-          if (trash.count > 0)
-            TextButton(
-              onPressed: () => _showDeleteConfirm(context, trash),
-              child: const Text("Töm",
-                  style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
-            )
-        ],
-      ),
-      body: trash.count == 0
-          ? _buildEmptyState()
-          : Column(
-        children: [
-          // DOPAMIN-BAR: Visar potentialen tydligt
-          _buildSavingsHero(trash),
+    return Stack(
+      children: [
+        Scaffold(
+          backgroundColor: AppTheme.background,
+          appBar: AppBar(
+            title: const Text("Trash Bin"),
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            actions: [
+              if (trash.count > 0 && !_isDeleting)
+                TextButton(
+                  onPressed: () => _showDeleteConfirm(context, trash),
+                  child: const Text(
+                    "Empty",
+                    style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+                  ),
+                )
+            ],
+          ),
+          body: trash.count == 0
+              ? _buildEmptyState()
+              : Column(
+            children: [
+              // SAVINGS HERO: Visualizes potential space savings
+              _buildSavingsHero(trash),
+              Expanded(child: _buildGrid(trash)),
+              _buildDeleteButton(context, trash),
+            ],
+          ),
+        ),
 
-          Expanded(child: _buildGrid(trash)),
-
-          _buildDeleteButton(context, trash),
-        ],
-      ),
+        // DELETION OVERLAY: Prevents interaction while OS is processing
+        if (_isDeleting)
+          Container(
+            color: Colors.black87,
+            child: const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: Colors.redAccent),
+                  SizedBox(height: 20),
+                  Text(
+                    "Deleting files...",
+                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w500),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -53,15 +83,24 @@ class TrashScreen extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const Text("DU FRIGÖR TOTALT",
-              style: TextStyle(color: Colors.redAccent, letterSpacing: 1.5, fontSize: 11, fontWeight: FontWeight.bold)),
+          const Text(
+            "TOTAL SPACE TO FREE UP",
+            style: TextStyle(
+                color: Colors.redAccent,
+                letterSpacing: 1.5,
+                fontSize: 11,
+                fontWeight: FontWeight.bold
+            ),
+          ),
           const SizedBox(height: 8),
           Text(
-            trash.totalSize, // Visar "1.2 GB" eller "450 MB"
+            trash.totalSize,
             style: const TextStyle(color: Colors.white, fontSize: 42, fontWeight: FontWeight.w900),
           ),
-          Text("${trash.count} objekt väntar på radering",
-              style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
+          Text(
+            "${trash.count} items waiting to be deleted",
+            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+          ),
         ],
       ),
     );
@@ -81,12 +120,13 @@ class TrashScreen extends StatelessWidget {
         return Stack(
           children: [
             Positioned.fill(child: _buildThumbnail(asset)),
-            // ÅTERSTÄLL-KNAPP (Snyggare overlay)
+
+            // RESTORE BUTTON
             Positioned(
               right: 6,
               top: 6,
               child: GestureDetector(
-                onTap: () {
+                onTap: _isDeleting ? null : () {
                   HapticFeedback.lightImpact();
                   trash.removeFromTrash(asset);
                 },
@@ -95,13 +135,13 @@ class TrashScreen extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: Colors.blueAccent.withOpacity(0.9),
                     shape: BoxShape.circle,
-                    boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
                   ),
                   child: const Icon(Icons.undo, color: Colors.white, size: 18),
                 ),
               ),
             ),
-            // Video-indikator
+
             if (asset.type == AssetType.video)
               const Positioned(
                 bottom: 6,
@@ -116,7 +156,8 @@ class TrashScreen extends StatelessWidget {
 
   Widget _buildThumbnail(AssetEntity asset) {
     return FutureBuilder<Uint8List?>(
-      future: asset.thumbnailDataWithSize(const ThumbnailSize(300, 300)),
+      // OPTIMIZATION: Reduced size to 200x200 for better memory performance
+      future: asset.thumbnailDataWithSize(const ThumbnailSize(200, 200)),
       builder: (context, snapshot) {
         if (snapshot.hasData) {
           return ClipRRect(
@@ -129,6 +170,7 @@ class TrashScreen extends StatelessWidget {
             color: AppTheme.surface,
             borderRadius: BorderRadius.circular(12),
           ),
+          child: const Center(child: Icon(Icons.image, color: Colors.white10)),
         );
       },
     );
@@ -140,21 +182,23 @@ class TrashScreen extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-        boxShadow: [BoxShadow(color: Colors.black45, blurRadius: 20)],
+        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 20)],
       ),
       child: SizedBox(
         width: double.infinity,
         height: 65,
         child: ElevatedButton.icon(
-          onPressed: () => _showDeleteConfirm(context, trash),
+          onPressed: _isDeleting ? null : () => _showDeleteConfirm(context, trash),
           style: ElevatedButton.styleFrom(
             backgroundColor: Colors.redAccent,
             elevation: 0,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           ),
           icon: const Icon(Icons.delete_forever, color: Colors.white, size: 28),
-          label: Text("RADERA ALLT PERMANENT",
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+          label: const Text(
+            "DELETE PERMANENTLY",
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+          ),
         ),
       ),
     );
@@ -167,8 +211,10 @@ class TrashScreen extends StatelessWidget {
         children: [
           Icon(Icons.delete_outline, size: 100, color: Colors.white.withOpacity(0.05)),
           const SizedBox(height: 20),
-          const Text("Papperskorgen är tom",
-              style: TextStyle(color: AppTheme.textSecondary, fontSize: 16)),
+          const Text(
+            "Your trash bin is empty",
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 16),
+          ),
         ],
       ),
     );
@@ -177,15 +223,16 @@ class TrashScreen extends StatelessWidget {
   void _showDeleteConfirm(BuildContext context, TrashProvider trash) {
     showDialog(
       context: context,
+      barrierDismissible: !_isDeleting,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppTheme.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text("Är du helt säker?", style: TextStyle(color: Colors.white)),
-        content: Text("Dessa ${trash.count} filer kommer att raderas permanent från din telefon. Detta går inte att ångra."),
+        title: const Text("Are you sure?", style: TextStyle(color: Colors.white)),
+        content: Text("These ${trash.count} files will be permanently deleted from your device. This action cannot be undone."),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text("AVBRYT", style: TextStyle(color: AppTheme.textSecondary)),
+            child: const Text("CANCEL", style: TextStyle(color: AppTheme.textSecondary)),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 8.0),
@@ -195,24 +242,30 @@ class TrashScreen extends StatelessWidget {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
               onPressed: () async {
-                Navigator.pop(dialogContext);
+                Navigator.pop(dialogContext); // Close dialog
+
+                setState(() => _isDeleting = true);
                 HapticFeedback.heavyImpact();
 
                 bool success = await trash.emptyTrash();
 
-                if (success && context.mounted) {
-                  Navigator.pop(context); // Gå tillbaka till Dashboard
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: const Text("Poff! Utrymme frigjort ✨"),
-                        backgroundColor: Colors.green[700],
-                        behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      )
-                  );
+                if (mounted) {
+                  setState(() => _isDeleting = false);
+
+                  if (success) {
+                    Navigator.pop(context); // Return to Dashboard
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: const Text("All set! Space recovered ✨"),
+                          backgroundColor: Colors.green[700],
+                          behavior: SnackBarBehavior.floating,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        )
+                    );
+                  }
                 }
               },
-              child: const Text("RADERA", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              child: const Text("DELETE", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             ),
           ),
         ],

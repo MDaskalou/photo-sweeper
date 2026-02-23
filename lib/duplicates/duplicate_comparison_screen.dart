@@ -16,8 +16,8 @@ class DuplicateComparisonScreen extends StatefulWidget {
 }
 
 class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
-  // Vi använder ett Set för att hålla koll på alla bilder användaren vill BEHÅLLA
-  final Set<int> _keepIndices = {0}; // Startar med att första bilden är vald
+  // We use a Set to keep track of images the user wants to KEEP
+  final Set<int> _keepIndices = {0}; // Defaults to the first image being selected
   final PageController _pageController = PageController(viewportFraction: 0.85);
   int _currentPage = 0;
 
@@ -26,8 +26,7 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        // Visar nu vilken bild man är på för bättre navigering
-        title: Text("Bild ${_currentPage + 1} av ${widget.assets.length}"),
+        title: Text("Photo ${_currentPage + 1} of ${widget.assets.length}"),
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
@@ -36,14 +35,13 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
           onPressed: () => Navigator.pop(context),
         ),
         actions: [
-          // UPPDATERAD: Skickar nu "skipped" tillbaka till listan
           TextButton(
             onPressed: () {
               HapticFeedback.lightImpact();
               Navigator.pop(context, "skipped");
             },
             child: const Text(
-                "Spara alla",
+                "Keep All",
                 style: TextStyle(
                     color: Colors.blueAccent,
                     fontWeight: FontWeight.bold
@@ -59,7 +57,7 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Text(
-              "Markera de du vill BEHÅLLA (${_keepIndices.length}/${widget.assets.length})",
+              "Select photos to KEEP (${_keepIndices.length}/${widget.assets.length})",
               style: const TextStyle(color: Colors.white70, fontSize: 13),
             ),
           ),
@@ -67,7 +65,6 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
             child: PageView.builder(
               itemCount: widget.assets.length,
               controller: _pageController,
-              // Uppdaterar sidnumret i rubriken när man sveeper
               onPageChanged: (v) => setState(() => _currentPage = v),
               itemBuilder: (context, index) => _buildCard(index),
             ),
@@ -87,6 +84,7 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
         HapticFeedback.lightImpact();
         setState(() {
           if (_keepIndices.contains(index)) {
+            // Safety: Ensure at least one image is kept
             if (_keepIndices.length > 1) _keepIndices.remove(index);
           } else {
             _keepIndices.add(index);
@@ -111,13 +109,13 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
               fit: StackFit.expand,
               children: [
                 FutureBuilder<Uint8List?>(
-                  future: asset.thumbnailDataWithSize(const ThumbnailSize(800, 800)),
+                  // Reduced slightly from 800 to 700 for better balance
+                  future: asset.thumbnailDataWithSize(const ThumbnailSize(700, 700)),
                   builder: (context, snap) => snap.hasData
                       ? Image.memory(snap.data!, fit: BoxFit.cover)
                       : const Center(child: CircularProgressIndicator()),
                 ),
 
-                // Overlay som visar om bilden ska raderas (inte vald)
                 if (!isKept)
                   Container(
                     color: Colors.black54,
@@ -126,7 +124,6 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
                     ),
                   ),
 
-                // Checkbox-indikator
                 Positioned(
                   top: 15,
                   right: 15,
@@ -163,7 +160,7 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
               ),
               onPressed: toTrashCount > 0 ? _confirmCleanup : () => Navigator.pop(context),
               child: Text(
-                toTrashCount > 0 ? "Radera $toTrashCount bilder" : "Behåll alla",
+                toTrashCount > 0 ? "Delete $toTrashCount photos" : "Keep All",
                 style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
               ),
             ),
@@ -177,7 +174,6 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
     final trash = context.read<TrashProvider>();
     List<AssetEntity> toTrash = [];
 
-    // Allt som INTE finns i _keepIndices ska till papperskorgen
     for (int i = 0; i < widget.assets.length; i++) {
       if (!_keepIndices.contains(i)) {
         toTrash.add(widget.assets[i]);
@@ -185,7 +181,6 @@ class _DuplicateComparisonScreenState extends State<DuplicateComparisonScreen> {
     }
 
     if (toTrash.isNotEmpty) {
-      // Vi använder addMultipleToTrash som vi byggde tidigare för bättre prestanda
       trash.addMultipleToTrash(toTrash);
       HapticFeedback.heavyImpact();
     }

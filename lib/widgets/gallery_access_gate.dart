@@ -10,24 +10,36 @@ class GalleryAccessGate extends StatefulWidget {
   State<GalleryAccessGate> createState() => _GalleryAccessGateState();
 }
 
-class _GalleryAccessGateState extends State<GalleryAccessGate> {
+// Added WidgetsBindingObserver to detect when user returns from Settings
+class _GalleryAccessGateState extends State<GalleryAccessGate> with WidgetsBindingObserver {
   bool? _hasPermission;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _checkPermission();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Refresh permission check when user resumes the app
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkPermission();
+    }
   }
 
   Future<void> _checkPermission() async {
     final ok = await PermissionService.checkAndRequestGalleryPermission();
     if (!mounted) return;
+
     setState(() => _hasPermission = ok);
-    if (!ok) {
-      // Vänta lite innan vi visar dialogen
-      await Future.delayed(const Duration(milliseconds: 500));
-      if (mounted) _showPermissionDialog();
-    }
   }
 
   void _showPermissionDialog() {
@@ -36,33 +48,32 @@ class _GalleryAccessGateState extends State<GalleryAccessGate> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text(
-          'Galleritillgång krävs 📸',
+          'Gallery Access Required 📸',
           style: TextStyle(color: Colors.white),
         ),
         content: const Text(
-          'PhotoSwiper behöver tillgång till dina foton för att fungera.',
+          'PhotoSwiper needs access to your library to help you identify duplicates and large files.',
           style: TextStyle(color: AppTheme.textSecondary),
         ),
         actions: [
           TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Maybe Later', style: TextStyle(color: AppTheme.textSecondary)),
+          ),
+          ElevatedButton(
             onPressed: () async {
               Navigator.of(ctx).pop();
               final ok = await PermissionService.checkAndRequestGalleryPermission();
               if (ok && mounted) {
                 setState(() => _hasPermission = true);
-              } else if (mounted) {
-                _showPermissionDialog();
+              } else {
+                PermissionService.openAppSettings();
               }
             },
-            child: const Text('Begär tillgång', style: TextStyle(color: AppTheme.primary)),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              PermissionService.openAppSettings();
-            },
-            child: const Text('Öppna inställningar', style: TextStyle(color: Colors.white)),
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+            child: const Text('Grant Access', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -74,9 +85,7 @@ class _GalleryAccessGateState extends State<GalleryAccessGate> {
     if (_hasPermission == null) {
       return Scaffold(
         backgroundColor: AppTheme.background,
-        body: const Center(
-          child: CircularProgressIndicator(color: AppTheme.primary),
-        ),
+        body: const Center(child: CircularProgressIndicator(color: AppTheme.primary)),
       );
     }
 
@@ -84,36 +93,40 @@ class _GalleryAccessGateState extends State<GalleryAccessGate> {
       return Scaffold(
         backgroundColor: AppTheme.background,
         body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.photo_library_outlined, size: 80, color: AppTheme.primary),
-              const SizedBox(height: 24),
-              const Text(
-                'Galleritillgång nekad',
-                style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 40),
-                child: Text(
-                  'PhotoSwiper behöver tillgång till dina foton för att fungera',
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 40),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.no_photography_outlined, size: 80, color: AppTheme.primary),
+                const SizedBox(height: 24),
+                const Text(
+                  'Access Denied',
+                  style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'To use PhotoSwiper, please enable gallery access in your system settings.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppTheme.textSecondary),
                 ),
-              ),
-              const SizedBox(height: 32),
-              ElevatedButton.icon(
-                onPressed: _checkPermission,
-                icon: const Icon(Icons.photo_library),
-                label: const Text('Ge tillgång'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+                const SizedBox(height: 32),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () => PermissionService.openAppSettings(),
+                    icon: const Icon(Icons.settings),
+                    label: const Text('Open Settings'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );

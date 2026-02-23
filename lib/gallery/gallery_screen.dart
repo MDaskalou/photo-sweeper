@@ -45,8 +45,6 @@ class _GalleryScreenState extends State<GalleryScreen> {
   AssetEntity? _lastSwipedAsset;
   bool? _lastActionWasTrash;
   late ConfettiController _confettiController;
-
-  // Audio player för swish-ljudet
   final AudioPlayer _audioPlayer = AudioPlayer();
 
   @override
@@ -69,7 +67,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
     return "${widget.selectedMonth!.date.year}-${widget.selectedMonth!.date.month.toString().padLeft(2, '0')}";
   }
 
-  // --- VIDEO LOGIK ---
+  // --- MEDIA LOGIC ---
   Future<void> _loadCurrentMedia() async {
     await _disposeVideoController();
     if (_currentIndex < _assets.length) {
@@ -85,20 +83,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
             await _videoController!.play();
             if (mounted) setState(() => _isVideoInitialized = true);
           } catch (e) {
-            debugPrint("Kunde inte ladda video: $e");
+            debugPrint("Failed to load video: $e");
           }
         }
-      } else {
-        if (mounted) setState(() => _isVideoInitialized = false);
       }
     }
-  }
-
-  void _toggleMute() {
-    setState(() {
-      _isMuted = !_isMuted;
-      _videoController?.setVolume(_isMuted ? 0 : 1);
-    });
   }
 
   Future<void> _disposeVideoController() async {
@@ -110,64 +99,50 @@ class _GalleryScreenState extends State<GalleryScreen> {
     _isVideoInitialized = false;
   }
 
-  // --- DATAHÄMTNING ---
+  // --- ASSET FETCHING ---
   Future<void> _fetchAssets() async {
     if (widget.initialAssets != null && widget.initialAssets!.isNotEmpty) {
-      if (mounted) {
-        setState(() {
-          _assets = widget.initialAssets!;
-          _isLoading = false;
-          int savedIndex = context.read<TrashProvider>().getMonthProgress(_monthKey);
-          _currentIndex = (savedIndex < _assets.length) ? savedIndex : 0;
-        });
-        _loadCurrentMedia();
+      _assets = widget.initialAssets!;
+    } else {
+      final PermissionState ps = await PhotoManager.requestPermissionExtend();
+      if (!ps.isAuth) {
+        if (mounted) setState(() => _isLoading = false);
+        return;
       }
-      return;
-    }
 
-    final PermissionState ps = await PhotoManager.requestPermissionExtend();
-    if (!ps.isAuth) {
-      setState(() => _isLoading = false);
-      return;
-    }
-
-    final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
-      type: widget.mediaType == 'photo' ? RequestType.image : RequestType.video,
-    );
-
-    if (paths.isNotEmpty) {
-      int totalCount = await paths[0].assetCountAsync;
-      final List<AssetEntity> entities = await paths[0].getAssetListRange(
-        start: 0,
-        end: totalCount > 5000 ? 5000 : totalCount,
+      final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+        type: widget.mediaType == 'photo' ? RequestType.image : RequestType.video,
       );
 
-      List<AssetEntity> filtered;
-      if (widget.selectedMonth != null) {
-        filtered = entities.where((asset) {
-          return asset.createDateTime.year == widget.selectedMonth!.date.year &&
-              asset.createDateTime.month == widget.selectedMonth!.date.month;
-        }).toList();
-      } else {
-        filtered = entities.take(100).toList();
-      }
+      if (paths.isNotEmpty) {
+        int totalCount = await paths[0].assetCountAsync;
+        final List<AssetEntity> entities = await paths[0].getAssetListRange(
+          start: 0,
+          end: totalCount > 5000 ? 5000 : totalCount,
+        );
 
-      if (mounted) {
-        int savedIndex = context.read<TrashProvider>().getMonthProgress(_monthKey);
-        setState(() {
-          _assets = filtered;
-          _currentIndex = (savedIndex < filtered.length) ? savedIndex : 0;
-          _isLoading = false;
-        });
-        _loadCurrentMedia();
+        if (widget.selectedMonth != null) {
+          _assets = entities.where((asset) {
+            return asset.createDateTime.year == widget.selectedMonth!.date.year &&
+                asset.createDateTime.month == widget.selectedMonth!.date.month;
+          }).toList();
+        } else {
+          _assets = entities.take(100).toList();
+        }
       }
-    } else {
-      setState(() => _isLoading = false);
+    }
+
+    if (mounted) {
+      int savedIndex = context.read<TrashProvider>().getMonthProgress(_monthKey);
+      setState(() {
+        _currentIndex = (savedIndex < _assets.length) ? savedIndex : 0;
+        _isLoading = false;
+      });
+      _loadCurrentMedia();
     }
   }
 
-  // --- INTERAKTION ---
-
+  // --- ACTIONS ---
   void _handleSwipe(bool toTrash) async {
     if (_currentIndex < _assets.length) {
       HapticFeedback.mediumImpact();
@@ -215,16 +190,12 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  // UPPDATERAD DELNING: Fixat ljud, text-kompatibilitet och flyg-animation
   Future<void> _handleShare() async {
     if (_currentIndex < _assets.length) {
       HapticFeedback.heavyImpact();
-
       try {
         await _audioPlayer.play(AssetSource('sounds/swish.mp3'));
-      } catch (e) {
-        debugPrint("Ljudfel: $e");
-      }
+      } catch (_) {}
 
       final asset = _assets[_currentIndex];
       final file = await asset.file;
@@ -232,25 +203,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
       if (file != null) {
         setState(() => _dragOffset = const Offset(0, -1000));
 
-        // TEXTEN VI VILL SKICKA
-        const String shareText = "Kolla in det här minnet! Skickat via Photo Sweeper 📸✨";
-
-        // TRICKET: Definiera MIME-typ och namn tydligt för att Messenger ska förstå metadata
         final XFile xFile = XFile(
           file.path,
           mimeType: asset.type == AssetType.video ? 'video/mp4' : 'image/jpeg',
-          name: asset.title ?? 'photo_sweeper_memory',
+          name: asset.title ?? 'shared_memory',
         );
 
-        try {
-          // Vi använder ENBART text här. Subject kan ibland få Messenger att ignorera text-fältet.
-          await Share.shareXFiles(
-            [xFile],
-            text: shareText,
-          );
-        } catch (e) {
-          debugPrint("Delningsfel: $e");
-        }
+        await Share.shareXFiles([xFile], text: "Check out this memory! ✨");
 
         await Future.delayed(const Duration(milliseconds: 500));
         if (mounted) setState(() => _dragOffset = Offset.zero);
@@ -262,58 +221,72 @@ class _GalleryScreenState extends State<GalleryScreen> {
   Widget build(BuildContext context) {
     final trash = context.watch<TrashProvider>();
     final String title = widget.customTitle ??
-        (widget.selectedMonth != null ? widget.selectedMonth!.label : 'Rensa Media');
+        (widget.selectedMonth != null ? widget.selectedMonth!.label : 'Clean Media');
 
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
-        title: Text(title),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [_buildAppBarTrashBtn(context, trash.count)],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : _assets.isEmpty || _currentIndex >= _assets.length
+          : _currentIndex >= _assets.length
           ? _buildEmptyState()
-          : Column(
-        children: [
-          LinearProgressIndicator(
-            value: _assets.isEmpty ? 0 : _currentIndex / _assets.length,
-            backgroundColor: Colors.white10,
-            color: AppTheme.primary,
-          ),
-          const SizedBox(height: 12),
+          : _buildGalleryContent(),
+    );
+  }
 
-          // SYNLIG LEDTRÅD FÖR SWIPE UPP
-          GestureDetector(
-            onTap: _handleShare, // Gör ledtråden klickbar också
-            child: Opacity(
-              opacity: 0.7,
-              child: Column(
-                children: [
-                  const Icon(Icons.keyboard_arrow_up, color: Colors.blueAccent, size: 24),
-                  const Text(
-                    "SWIPE UPP FÖR ATT DELA",
-                    style: TextStyle(color: Colors.blueAccent, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2),
-                  ),
-                ],
-              ),
+  Widget _buildGalleryContent() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: LinearProgressIndicator(
+              value: _assets.isEmpty ? 0 : (_currentIndex + 1) / _assets.length,
+              backgroundColor: Colors.white10,
+              color: AppTheme.primary,
+              minHeight: 6,
             ),
           ),
+        ),
+        const SizedBox(height: 16),
+        _buildSwipeHint(),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (_currentIndex + 1 < _assets.length)
+                _cardLayout(_assets[_currentIndex + 1], isBackground: true),
+              _buildAnimatedCard(_assets[_currentIndex]),
+            ],
+          ),
+        ),
+        _buildControls(),
+      ],
+    );
+  }
 
-          const SizedBox(height: 12),
-          Expanded(
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                if (_currentIndex + 1 < _assets.length)
-                  _cardLayout(_assets[_currentIndex + 1], isBackground: true),
-                _buildAnimatedCard(_assets[_currentIndex]),
-              ],
+  Widget _buildSwipeHint() {
+    return Opacity(
+      opacity: 0.6,
+      child: Column(
+        children: const [
+          Icon(Icons.keyboard_arrow_up, color: Colors.blueAccent, size: 20),
+          Text(
+            "SWIPE UP TO SHARE",
+            style: TextStyle(
+              color: Colors.blueAccent,
+              fontSize: 10,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1.2,
             ),
           ),
-          _buildControls(),
         ],
       ),
     );
@@ -321,14 +294,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
 
   Widget _buildAnimatedCard(AssetEntity asset) {
     return GestureDetector(
-      onPanUpdate: (details) => setState(() => _dragOffset += details.delta),
+      onPanUpdate: (details) {
+        setState(() => _dragOffset += details.delta);
+        if (details.delta.dx.abs() > 10) HapticFeedback.selectionClick();
+      },
       onPanEnd: (details) {
         if (_dragOffset.dy < -150) {
           _handleShare();
-        } else if (_dragOffset.dx > 100) {
-          _handleSwipe(false);
-        } else if (_dragOffset.dx < -100) {
-          _handleSwipe(true);
+        } else if (_dragOffset.dx > 120) {
+          _handleSwipe(false); // Keep
+        } else if (_dragOffset.dx < -120) {
+          _handleSwipe(true); // Trash
         } else {
           setState(() => _dragOffset = Offset.zero);
         }
@@ -339,162 +315,84 @@ class _GalleryScreenState extends State<GalleryScreen> {
           Transform.translate(
             offset: _dragOffset,
             child: Transform.rotate(
-              angle: _dragOffset.dx / 500,
+              angle: _dragOffset.dx / 1000,
               child: _cardLayout(asset),
             ),
           ),
-          // Visuell feedback mitt på kortet när man drar upp
-          if (_dragOffset.dy < -60 && _dragOffset.dx.abs() < 100)
-            Positioned(
-              top: 150,
-              child: Opacity(
-                opacity: (_dragOffset.dy.abs() / 250).clamp(0, 1),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.blueAccent,
-                    borderRadius: BorderRadius.circular(30),
-                    boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 10)],
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.share, color: Colors.white),
-                      const SizedBox(width: 8),
-                      const Text("DELA MINNE", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          _buildActionOverlay(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildActionOverlay() {
+    if (_dragOffset == Offset.zero) return const SizedBox.shrink();
+
+    // Show icons based on drag direction
+    IconData icon;
+    Color color;
+    double opacity = (_dragOffset.dx.abs() / 150).clamp(0, 1);
+
+    if (_dragOffset.dy < -50 && _dragOffset.dx.abs() < 50) {
+      icon = Icons.share;
+      color = Colors.blueAccent;
+      opacity = (_dragOffset.dy.abs() / 150).clamp(0, 1);
+    } else if (_dragOffset.dx > 0) {
+      icon = Icons.check_circle;
+      color = Colors.greenAccent;
+    } else {
+      icon = Icons.delete_forever;
+      color = Colors.redAccent;
+    }
+
+    return Positioned(
+      child: Opacity(
+        opacity: opacity,
+        child: Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.8),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, color: Colors.white, size: 40),
+        ),
       ),
     );
   }
 
   Widget _cardLayout(AssetEntity asset, {bool isBackground = false}) {
-    bool showVideo = !isBackground &&
-        asset.type == AssetType.video &&
-        _isVideoInitialized &&
-        _videoController != null;
+    double scale = isBackground ? 0.9 : 1.0;
 
-    return Container(
-      width: MediaQuery.of(context).size.width * (isBackground ? 0.85 : 0.9),
-      height: MediaQuery.of(context).size.height * 0.6,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        color: AppTheme.surface,
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // 1. Visa miniatyren om videon inte visas
-            if (!showVideo)
-              FutureBuilder<Uint8List?>(
-                future: asset.thumbnailDataWithSize(const ThumbnailSize(800, 800)),
-                builder: (context, snapshot) => snapshot.hasData
-                    ? Image.memory(snapshot.data!, fit: BoxFit.cover)
-                    : const Center(child: CircularProgressIndicator()),
-              ), // Här stängdes FutureBuilder korrekt
-
-            // 2. Videospelaren (Fristående barn i Stacken)
-            if (showVideo)
-              SizedBox.expand(
-                child: FittedBox(
-                  fit: BoxFit.cover,
-                  child: SizedBox(
-                    width: _videoController!.value.size.width,
-                    height: _videoController!.value.size.height,
-                    child: VideoPlayer(_videoController!),
-                  ),
-                ),
-              ),
-
-            // 3. Mute-knapp
-            if (showVideo)
-              Positioned(
-                bottom: 20,
-                right: 20,
-                child: GestureDetector(
-                  onTap: _toggleMute,
-                  child: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: const BoxDecoration(
-                        color: Colors.black45, shape: BoxShape.circle),
-                    child: Icon(
-                        _isMuted ? Icons.volume_off : Icons.volume_up,
-                        color: Colors.white,
-                        size: 24),
-                  ),
-                ),
-              ),
-
-            // 4. Video-ikon
-            if (asset.type == AssetType.video)
-              const Positioned(
-                  top: 20,
-                  left: 20,
-                  child: Icon(Icons.videocam, color: Colors.white, size: 30)),
+    return AnimatedScale(
+      scale: scale,
+      duration: const Duration(milliseconds: 300),
+      child: Container(
+        width: MediaQuery.of(context).size.width * 0.9,
+        height: MediaQuery.of(context).size.height * 0.6,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(28),
+          color: AppTheme.surface,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(isBackground ? 0 : 0.4),
+              blurRadius: 20,
+              offset: const Offset(0, 10),
+            )
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildControls() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 20),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _controlCircle(Icons.close, Colors.redAccent, () => _handleSwipe(true)),
-          _controlCircle(Icons.undo, Colors.orangeAccent, _undoLastAction, small: true),
-
-          // KNAPP FÖR DELNING (BLÅ)
-          _controlCircle(Icons.share, Colors.blueAccent, _handleShare, small: true),
-
-          _controlCircle(Icons.check, Colors.greenAccent, () => _handleSwipe(false)),
-        ],
-      ),
-    );
-  }
-
-  Widget _controlCircle(IconData icon, Color color, VoidCallback onTap, {bool small = false}) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(small ? 25 : 35),
-      child: Container(
-        width: small ? 50 : 70,
-        height: small ? 50 : 70,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: color.withOpacity(0.5), width: 2),
-          color: color.withOpacity(0.1),
-        ),
-        child: Icon(icon, color: color, size: small ? 24 : 32),
-      ),
-    );
-  }
-
-  Widget _buildAppBarTrashBtn(BuildContext context, int count) {
-    return GestureDetector(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TrashScreen())),
-      child: Padding(
-        padding: const EdgeInsets.only(right: 16),
-        child: Center(
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(28),
           child: Stack(
-            alignment: Alignment.topRight,
+            fit: StackFit.expand,
             children: [
-              const Icon(Icons.delete_outline, color: Colors.white, size: 28),
-              if (count > 0)
-                Positioned(
-                  right: 0, top: 0,
-                  child: Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
-                    constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                    child: Text('$count', style: const TextStyle(fontSize: 10, color: Colors.white), textAlign: TextAlign.center),
+              _buildCardMedia(asset, isBackground),
+              if (asset.type == AssetType.video)
+                const Positioned(
+                  top: 20,
+                  left: 20,
+                  child: CircleAvatar(
+                    backgroundColor: Colors.black45,
+                    child: Icon(Icons.videocam, color: Colors.white, size: 20),
                   ),
                 ),
             ],
@@ -504,40 +402,150 @@ class _GalleryScreenState extends State<GalleryScreen> {
     );
   }
 
+  Widget _buildCardMedia(AssetEntity asset, bool isBackground) {
+    if (!isBackground && asset.type == AssetType.video && _isVideoInitialized) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(
+              width: _videoController!.value.size.width,
+              height: _videoController!.value.size.height,
+              child: VideoPlayer(_videoController!),
+            ),
+          ),
+          Positioned(
+            bottom: 20,
+            right: 20,
+            child: GestureDetector(
+              onTap: () {
+                setState(() {
+                  _isMuted = !_isMuted;
+                  _videoController?.setVolume(_isMuted ? 0 : 1);
+                });
+              },
+              child: CircleAvatar(
+                backgroundColor: Colors.black54,
+                child: Icon(
+                  _isMuted ? Icons.volume_off : Icons.volume_up,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return FutureBuilder<Uint8List?>(
+      future: asset.thumbnailDataWithSize(
+        isBackground ? const ThumbnailSize(400, 400) : const ThumbnailSize(800, 800),
+      ),
+      builder: (context, snapshot) {
+        if (snapshot.hasData) {
+          return Image.memory(snapshot.data!, fit: BoxFit.cover);
+        }
+        return const Center(child: CircularProgressIndicator());
+      },
+    );
+  }
+
+  Widget _buildControls() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 40, top: 10),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          _controlCircle(Icons.close, Colors.redAccent, () => _handleSwipe(true)),
+          _controlCircle(Icons.undo, Colors.orangeAccent, _undoLastAction, isSmall: true),
+          _controlCircle(Icons.share, Colors.blueAccent, _handleShare, isSmall: true),
+          _controlCircle(Icons.check, Colors.greenAccent, () => _handleSwipe(false)),
+        ],
+      ),
+    );
+  }
+
+  Widget _controlCircle(IconData icon, Color color, VoidCallback onTap, {bool isSmall = false}) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: isSmall ? 55 : 75,
+          height: isSmall ? 55 : 75,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: color.withOpacity(0.15),
+            border: Border.all(color: color.withOpacity(0.5), width: 1.5),
+          ),
+          child: Icon(icon, color: color, size: isSmall ? 26 : 32),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAppBarTrashBtn(BuildContext context, int count) {
+    return IconButton(
+      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TrashScreen())),
+      icon: Stack(
+        children: [
+          const Icon(Icons.delete_outline, color: Colors.white, size: 28),
+          if (count > 0)
+            Positioned(
+              right: 0,
+              top: 0,
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                child: Text(
+                  '$count',
+                  style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyState() {
     return Stack(
-      alignment: Alignment.topCenter,
       children: [
-        ConfettiWidget(
-          confettiController: _confettiController,
-          blastDirectionality: BlastDirectionality.explosive,
-          shouldLoop: false,
-          colors: const [Colors.green, Colors.blue, Colors.pink, Colors.orange, Colors.purple],
-          gravity: 0.1,
+        Align(
+          alignment: Alignment.topCenter,
+          child: ConfettiWidget(
+            confettiController: _confettiController,
+            blastDirectionality: BlastDirectionality.explosive,
+            colors: const [Colors.green, Colors.blue, Colors.pink, Colors.orange],
+          ),
         ),
         Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(color: Colors.greenAccent.withOpacity(0.1), shape: BoxShape.circle),
-                child: const Icon(Icons.celebration, size: 80, color: Colors.greenAccent),
-              ),
+              const Icon(Icons.celebration, size: 80, color: Colors.greenAccent),
               const SizedBox(height: 24),
-              const Text("Månaden är säkrad!", style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+              const Text(
+                "All Clean!",
+                style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 8),
-              Text("Du har precis granskat ${_assets.length} filer.", style: const TextStyle(color: AppTheme.textSecondary, fontSize: 16)),
+              Text(
+                "You've reviewed all ${_assets.length} items.",
+                style: const TextStyle(color: AppTheme.textSecondary, fontSize: 16),
+              ),
               const SizedBox(height: 40),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.greenAccent,
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  backgroundColor: AppTheme.primary,
+                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
                 ),
                 onPressed: () => Navigator.pop(context),
-                child: const Text("Grymt! Tillbaka", style: TextStyle(fontWeight: FontWeight.bold)),
+                child: const Text("Go Back", style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ],
           ),
